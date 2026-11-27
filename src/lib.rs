@@ -306,10 +306,13 @@ impl LuxologyFile {
                     chunk_header.size,
                 )?)),
                 "LAYR" => {
+                    // get the build number if appv is available, does not exist in
+                    // files from Modo 701, so default to Some(0u32) if appv isn't
+                    // found.
                     let build = chunks.iter().find_map(|c| match c {
                         Chunk::ApplicationVersion(appv) => Some(appv.build),
-                        _ => None
-                    });
+                        _ => None,
+                    }).or(Some(0u32));
                     chunks.push(Chunk::Layer(Box::new(Layer::read_be_args(
                             reader,
                             (build,)
