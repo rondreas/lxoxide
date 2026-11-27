@@ -1,8 +1,8 @@
+use crate::ParseError;
 use crate::primitives::{ChannelDataMask, ChannelValue, ID4, SubChunkHeader, VX};
 use crate::utils::{read_aligned_nullstring, write_aligned_nullstring, write_subchunk};
 use binrw::{BinRead, BinResult, BinWrite, Endian, NullString};
 use bitflags::bitflags;
-use std::collections::BTreeMap;
 use std::fmt;
 use std::io::{Read, Seek, Write};
 use std::str::FromStr;
@@ -101,16 +101,14 @@ bitflags! {
 #[br(big, repr=u16)]
 #[bw(big, repr=u16)]
 pub enum Weight {
-    Manual,
-    Automatic,
+    Manual = 0,
+    Automatic = 256,
 }
 
 #[derive(BinRead, BinWrite, Debug, PartialEq)]
-#[br(big, magic = b"TANI")]
-#[bw(big, magic = b"TANI")]
+#[br(big)]
+#[bw(big)]
 pub struct TangentIn {
-    #[bw(map = |_: &u16| 0x10u16)]
-    _size: u16,
     #[br(map = |x: u16| Slope::from_bits_retain(x))]
     #[bw(map = |x: &Slope| x.bits())]
     pub slope_type: Slope,
@@ -129,7 +127,6 @@ impl TangentIn {
         value: f32,
     ) -> TangentIn {
         TangentIn {
-            _size: 0x10,
             slope_type,
             weight_type,
             weight,
@@ -140,11 +137,11 @@ impl TangentIn {
 }
 
 #[derive(BinRead, BinWrite, Debug, PartialEq)]
-#[br(big, magic = b"TANO")]
-#[bw(big, magic = b"TANO")]
+#[br(big)]
+#[bw(big)]
 pub struct TangentOut {
-    #[bw(map = |_: &u16| 0x14u16)]
-    _size: u16,
+    #[br(map = |x: u32| Break::from_bits_retain(x))]
+    #[bw(map = |x: &Break| x.bits())]
     pub breaks: Break,
     #[br(map = |x: u16| Slope::from_bits_retain(x))]
     #[bw(map = |x: &Slope| x.bits())]
@@ -165,7 +162,6 @@ impl TangentOut {
         value: f32,
     ) -> TangentOut {
         TangentOut {
-            _size: 0x14,
             breaks,
             slope_type,
             weight_type,
@@ -176,16 +172,16 @@ impl TangentOut {
     }
 }
 
-#[derive(BinRead, BinWrite, Debug, PartialEq, Eq)]
-#[br(big, repr=u32)]
-#[bw(big, repr=u32)]
-pub enum Break {
-    Value,
-    Slope,
-    Weight,
+bitflags! {
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct Break: u32 {
+        const Value = 1;
+        const Slope = 2;
+        const Weight = 4;
+    }
 }
 
-#[derive(BinRead, BinWrite, Debug, PartialEq, Eq)]
+#[derive(BinRead, BinWrite, Debug, Clone, Copy, PartialEq, Eq)]
 #[br(big, repr=u16)]
 #[bw(big, repr=u16)]
 pub enum Behaviour {
@@ -199,41 +195,25 @@ pub enum Behaviour {
 }
 
 #[derive(BinRead, BinWrite, Debug)]
-#[br(big, magic = b"PRE ")]
-#[bw(big, magic = b"PRE ")]
 pub struct Pre {
-    #[bw(map = |_: &u16| 2u16)]
-    _size: u16,
     pub behaviour: Behaviour,
 }
 
 #[derive(BinRead, BinWrite, Debug)]
-#[br(big, magic = b"POST")]
-#[bw(big, magic = b"POST")]
 pub struct Post {
-    #[bw(map = |_: &u16| 2u16)]
-    _size: u16,
     pub behaviour: Behaviour,
 }
 
 #[derive(BinRead, BinWrite, Debug, PartialEq)]
-#[br(big, magic = b"KEY ")]
-#[bw(big, magic = b"KEY ")]
+#[br(big)]
+#[bw(big)]
 pub struct Key {
-    #[bw(map = |_: &u16| 8u16)]
-    _size: u16,
     pub time: f32,
     pub value: f32,
 }
 
 impl Key {
-    pub fn new(time: f32, value: f32) -> Key {
-        Key {
-            _size: 8,
-            time,
-            value,
-        }
-    }
+    pub fn new(time: f32, value: f32) -> Self { Key { time, value, } }
 }
 
 ///
@@ -241,12 +221,21 @@ impl Key {
 /// and are not used in any form in any version of modo. Any FLAG chunk found can simply be ignored.
 ///
 #[derive(BinRead, BinWrite, Debug)]
-#[br(big, magic = b"FLAG")]
-#[bw(big, magic = b"FLAG")]
+#[br(big)]
+#[bw(big)]
 pub struct Flag {
-    #[bw(map = |_: &u16| 4u16)]
-    _size: u16,
     pub flag: u32,
+}
+
+#[derive(Debug)]
+pub enum EnvelopeSubchunk {
+    Pre(Pre),
+    Post(Post),
+    Key(Key),
+    TangentIn(TangentIn),
+    TangentOut(TangentOut),
+    Flag(Flag),
+    Unknown((SubChunkHeader, Vec<u8>)),
 }
 
 ///
@@ -261,30 +250,153 @@ pub struct Flag {
 /// is not currently documented, but it should be close enough to standard bezier curves for you to
 /// use that at the moment.
 ///
-#[derive(BinRead, BinWrite, Debug)]
-#[br(big)]
-#[bw(big)]
+#[derive(Debug)]
 pub struct Envelope {
+    /// Index of this Envelope chunk
     pub index: VX,
+
     pub kind: EnvelopeKind,
-    pub pre: Pre,
-    pub post: Post,
-    pub key: Key,
-    pub tangent_in: TangentIn,
-    pub tangent_out: TangentOut,
-    pub flag: Flag,
+
+    // Container for all subchunks
+    subchunks: Vec<EnvelopeSubchunk>,
 }
 
-// Breaking with how other chunks have been done. I've made the fields more ergonomic I think.
-#[derive(Debug)]
-pub struct Action {
-    pub name: NullString,
-    pub kind: NullString,
-    pub reference: u32,
-    // pub flags: u32, NOTE: Spec mentions this field, but it is missing from example scenes.
-    //
-    pub parent: Option<u32>,
-    pub items: BTreeMap<u32, Vec<ActionChannels>>,
+impl Envelope {
+    pub fn pre(&self) -> Option<&Behaviour> {
+        self.subchunks.iter().find_map(|c| match c {
+            EnvelopeSubchunk::Pre(pre) => Some(&pre.behaviour),
+            _ => None
+        })
+    }
+
+    pub fn post(&self) -> Option<&Behaviour> {
+        self.subchunks.iter().find_map(|c| match c {
+            EnvelopeSubchunk::Post(post) => Some(&post.behaviour),
+            _ => None
+        })
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = &Key> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            EnvelopeSubchunk::Key(key) => Some(key),
+            _ => None,
+        })
+    } 
+
+    pub fn tangents_in(&self) -> impl Iterator<Item = &TangentIn> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            EnvelopeSubchunk::TangentIn(tani) => Some(tani),
+            _ => None,
+        })
+    } 
+
+    pub fn tangents_out(&self) -> impl Iterator<Item = &TangentOut> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            EnvelopeSubchunk::TangentOut(tano) => Some(tano),
+            _ => None,
+        })
+    } 
+
+    pub fn flags(&self) -> impl Iterator<Item = &Flag> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            EnvelopeSubchunk::Flag(flag) => Some(flag),
+            _ => None,
+        })
+    } 
+}
+
+impl BinRead for Envelope {
+    type Args<'a> = u32;
+
+    fn read_options<R: Read + Seek>(
+        reader: &mut R,
+        _endian: binrw::Endian,
+        size: Self::Args<'_>,
+        )->BinResult<Self> {
+        let start = reader.stream_position()?;
+
+        // Fixed fields
+        let index = VX::read_be(reader)?;
+        let kind = EnvelopeKind::read_be(reader)?;
+
+        let mut subchunks: Vec<EnvelopeSubchunk> = vec![];
+
+        while reader.stream_position()? - start < size as u64 {
+            let header = SubChunkHeader::read_be(reader)?;
+            let pos = reader.stream_position()?;
+
+            match header.kind.as_str() {
+                "PRE " => subchunks.push(EnvelopeSubchunk::Pre(Pre::read_be(reader)?)),
+                "POST" => subchunks.push(EnvelopeSubchunk::Post(Post::read_be(reader)?)),
+                "KEY " => subchunks.push(EnvelopeSubchunk::Key(Key::read_be(reader)?)),
+                "TANI" => subchunks.push(EnvelopeSubchunk::TangentIn(TangentIn::read_be(reader)?)),
+                "TANO" => subchunks.push(EnvelopeSubchunk::TangentOut(TangentOut::read_be(reader)?)),
+                "FLAG" => subchunks.push(EnvelopeSubchunk::Flag(Flag::read_be(reader)?)),
+                _ => {
+                    let mut data: Vec<u8> = vec![0u8; header.size as usize];
+                    reader.read_exact(&mut data)?;
+                    subchunks.push(EnvelopeSubchunk::Unknown((header, data)));
+                }
+            }
+
+            // Check that we read number of bytes stated in subchunk header
+            let consumed = reader.stream_position()? - pos;
+            if consumed != header.size as u64 {
+                return Err(binrw::Error::Custom {
+                    pos,
+                    err: Box::new(ParseError::SubchunkBoundaryMismatch {
+                        kind: header.kind.to_string(),
+                        expected: header.size,
+                        consumed,
+                    })
+                });
+            }
+        }
+
+        Ok(Envelope{ index, kind, subchunks })
+    }
+}
+
+impl BinWrite for Envelope {
+    type Args<'a> = ();
+
+    fn write_options<W: Write + Seek>(
+        &self,
+        writer: &mut W,
+        _endian: Endian,
+        (): Self::Args<'_>,
+        ) -> BinResult<()> {
+        self.index.write_be(writer)?;
+        self.kind.write_be(writer)?;
+
+        for subchunk in &self.subchunks {
+            match subchunk {
+                EnvelopeSubchunk::Pre(pre) => {
+                    write_subchunk(writer, ID4::from_str("PRE ").unwrap(), pre)?
+                }
+                EnvelopeSubchunk::Post(post) => {
+                    write_subchunk(writer, ID4::from_str("POST").unwrap(), post)?
+                }
+                EnvelopeSubchunk::Key(key) => {
+                    write_subchunk(writer, ID4::from_str("KEY ").unwrap(), key)?
+                }
+                EnvelopeSubchunk::TangentIn(tani) => {
+                    write_subchunk(writer, ID4::from_str("TANI").unwrap(), tani)?
+                }
+                EnvelopeSubchunk::TangentOut(tano) => {
+                    write_subchunk(writer, ID4::from_str("TANO").unwrap(), tano)?
+                }
+                EnvelopeSubchunk::Flag(flag) => {
+                    write_subchunk(writer, ID4::from_str("FLAG").unwrap(), flag)?
+                }
+                EnvelopeSubchunk::Unknown((header, data)) => {
+                    write_subchunk(writer, header.kind, data)?
+                }
+            }
+        }
+
+        Ok(())
+    }
 }
 
 #[derive(BinRead, BinWrite, Debug)]
@@ -403,39 +515,38 @@ pub struct ActionString {
 }
 
 #[derive(Debug)]
-pub enum ActionChannels {
-    CHAN(ActionChannel),
-    CHNN(ActionNamedChannel),
-    GRAD(ActionGradient),
-    CHNS(ActionString),
+pub enum ActionSubchunk {
+    Parent(u32),
+    Item(u32),
+    Channel(ActionChannel),
+    NamedChannel(ActionNamedChannel),
+    Gradient(ActionGradient),
+    StringChannel(ActionString),
+    Unknown((SubChunkHeader, Vec<u8>))
 }
 
-impl ActionChannels {
-    fn subchunk_kind(&self) -> ID4 {
-        match self {
-            ActionChannels::CHAN(_) => ID4::from_str("CHAN").unwrap(),
-            ActionChannels::CHNN(_) => ID4::from_str("CHNN").unwrap(),
-            ActionChannels::GRAD(_) => ID4::from_str("GRAD").unwrap(),
-            ActionChannels::CHNS(_) => ID4::from_str("CHNS").unwrap(),
-        }
+// Breaking with how other chunks have been done. I've made the fields more ergonomic I think.
+#[derive(Debug)]
+pub struct Action {
+    pub name: NullString,
+    pub kind: NullString,
+    pub reference: u32,
+    subchunks: Vec<ActionSubchunk>,
+}
+
+impl Action {
+    pub fn parents(&self) -> impl Iterator<Item = &u32> {
+        self.subchunks.iter().filter_map(|c| match c {
+            ActionSubchunk::Parent(parent) => Some(parent),
+            _ => None,
+        })
     }
-}
 
-impl BinWrite for ActionChannels {
-    type Args<'a> = ();
-
-    fn write_options<W: Write + Seek>(
-        &self,
-        writer: &mut W,
-        _endian: Endian,
-        (): Self::Args<'_>,
-    ) -> BinResult<()> {
-        match self {
-            ActionChannels::CHAN(ch) => ch.write_options(writer, _endian, ()),
-            ActionChannels::CHNN(ch) => ch.write_options(writer, _endian, ()),
-            ActionChannels::GRAD(ch) => ch.write_options(writer, _endian, ()),
-            ActionChannels::CHNS(ch) => ch.write_options(writer, _endian, ()),
-        }
+    pub fn items(&self) -> impl Iterator<Item = &u32> {
+        self.subchunks.iter().filter_map(|c| match c {
+            ActionSubchunk::Item(item) => Some(item),
+            _ => None,
+        })
     }
 }
 
@@ -449,64 +560,40 @@ impl BinRead for Action {
     ) -> BinResult<Action> {
         let start = reader.stream_position()?;
 
+        // Fixed fields,
         let name = read_aligned_nullstring(reader)?;
-
         let kind = read_aligned_nullstring(reader)?;
-
         let reference = u32::read_options(reader, endian, ())?;
 
-        let mut parent = None;
-        let mut items: BTreeMap<u32, Vec<ActionChannels>> = BTreeMap::new();
-        let mut current_item = 0;
+        let mut subchunks: Vec<ActionSubchunk> = vec![];
 
         while reader.stream_position()? - start < size as u64 {
             let header = SubChunkHeader::read_be(reader)?;
+            let pos = reader.stream_position()?;
             match header.kind.as_str() {
-                "PRNT" => parent = Some(u32::read_be(reader)?),
-                "ITEM" => {
-                    // index into lxo items
-                    current_item = u32::read_be(reader)?;
-                    items.insert(current_item, Vec::new());
-                }
-                // These MUST come after ITEM subchunk,
-                "CHAN" => {
-                    let channel = ActionChannel::read_be(reader)?;
-                    items
-                        .entry(current_item)
-                        .or_default()
-                        .push(ActionChannels::CHAN(channel));
-                }
-                "CHNN" => {
-                    let channel = ActionNamedChannel::read_be(reader)?;
-                    items
-                        .entry(current_item)
-                        .or_default()
-                        .push(ActionChannels::CHNN(channel));
-                }
-                "GRAD" => {
-                    let channel = ActionGradient::read_be_args(reader, header.size)?;
-                    items
-                        .entry(current_item)
-                        .or_default()
-                        .push(ActionChannels::GRAD(channel));
-                }
-                "CHNS" => {
-                    let channel = ActionString::read_be(reader)?;
-                    items
-                        .entry(current_item)
-                        .or_default()
-                        .push(ActionChannels::CHNS(channel));
-                }
+                "PRNT" => subchunks.push(ActionSubchunk::Parent(u32::read_be(reader)?)),
+                "ITEM" => subchunks.push(ActionSubchunk::Item(u32::read_be(reader)?)),
+                "CHAN" => subchunks.push(ActionSubchunk::Channel(ActionChannel::read_be(reader)?)),
+                "CHNN" => subchunks.push(ActionSubchunk::NamedChannel(ActionNamedChannel::read_be(reader)?)),
+                "GRAD" => subchunks.push(ActionSubchunk::Gradient(ActionGradient::read_be_args(reader, header.size)?)),
+                "CHNS" => subchunks.push(ActionSubchunk::StringChannel(ActionString::read_be(reader)?)),
                 _ => {
-                    let pos = reader.stream_position()?;
-                    reader.seek_relative(header.size as i64)?;
-                    eprintln!(
-                        "Unknown Action subchunk {} at {} size {}",
-                        header.kind.as_str(),
-                        pos - 6,
-                        header.size
-                    );
+                    let mut data: Vec<u8> = vec![0u8;header.size as usize];
+                    reader.read_exact(&mut data)?;
+                    subchunks.push(ActionSubchunk::Unknown((header, data)));
                 }
+            }
+
+            let consumed = reader.stream_position()? - pos;
+            if consumed != header.size as u64 {
+                return Err(binrw::Error::Custom {
+                    pos,
+                    err: Box::new(ParseError::SubchunkBoundaryMismatch {
+                        kind: header.kind.to_string(),
+                        expected: header.size,
+                        consumed,
+                    }),
+                });
             }
         }
 
@@ -514,8 +601,7 @@ impl BinRead for Action {
             name,
             kind,
             reference,
-            parent,
-            items,
+            subchunks
         })
     }
 }
@@ -534,15 +620,29 @@ impl BinWrite for Action {
 
         self.reference.write_be(writer)?;
 
-        if let Some(parent) = self.parent {
-            write_subchunk(writer, ID4::from_str("PRNT").unwrap(), &parent)?;
-        }
-
-        for (item_index, channels) in &self.items {
-            write_subchunk(writer, ID4::from_str("ITEM").unwrap(), item_index)?;
-
-            for channel in channels {
-                write_subchunk(writer, channel.subchunk_kind(), channel)?;
+        for subchunk in &self.subchunks {
+            match subchunk {
+                ActionSubchunk::Parent(parent) => {
+                    write_subchunk(writer, ID4::from_str("PRNT").unwrap(), parent)?;
+                }
+                ActionSubchunk::Item(item) => {
+                    write_subchunk(writer, ID4::from_str("ITEM").unwrap(), item)?;
+                }
+                ActionSubchunk::Channel(chan) => {
+                    write_subchunk(writer, ID4::from_str("CHAN").unwrap(), chan)?;
+                }
+                ActionSubchunk::NamedChannel(named) => {
+                    write_subchunk(writer, ID4::from_str("CHNN").unwrap(), named)?;
+                }
+                ActionSubchunk::Gradient(grad) => {
+                    write_subchunk(writer, ID4::from_str("GRAD").unwrap(), grad)?;
+                }
+                ActionSubchunk::StringChannel(string) => {
+                    write_subchunk(writer, ID4::from_str("CHNS").unwrap(), string)?;
+                }
+                ActionSubchunk::Unknown((header, data)) => {
+                    write_subchunk(writer, header.kind, data)?;
+                }
             }
         }
 
@@ -571,20 +671,21 @@ mod tests {
         ]);
 
         let header = ChunkHeader::read_be(&mut reader).unwrap();
-        let envelope = Envelope::read_be(&mut reader).unwrap();
+        let envelope = Envelope::read_be_args(&mut reader, header.size).unwrap();
 
         assert_eq!(envelope.index, VX::U2(2));
         assert_eq!(envelope.kind, EnvelopeKind::Float);
-        assert_eq!(envelope.pre.behaviour, Behaviour::Constant);
-        assert_eq!(envelope.post.behaviour, Behaviour::Constant);
-        assert_eq!(envelope.key, Key::new(0.0, 1.0));
+        assert_eq!(envelope.subchunks.len(), 6);
+        assert_eq!(envelope.pre(), Some(&Behaviour::Constant));
+        assert_eq!(envelope.post(), Some(&Behaviour::Constant));
+        assert_eq!(envelope.keys().next(), Some(&Key::new(0.0, 1.0)));
         assert_eq!(
-            envelope.tangent_in,
-            TangentIn::new(Slope::Stepped, Weight::Manual, 0.0, 0.0, 1.0)
+            envelope.tangents_in().next(),
+            Some(&TangentIn::new(Slope::Stepped, Weight::Manual, 0.0, 0.0, 1.0))
         );
         assert_eq!(
-            envelope.tangent_out,
-            TangentOut::new(Break::Value, Slope::Stepped, Weight::Manual, 0.0, 0.0, 0.0)
+            envelope.tangents_out().next(),
+            Some(&TangentOut::new(Break::empty(), Slope::Stepped, Weight::Manual, 0.0, 0.0, 0.0))
         );
 
         assert_eq!(reader.stream_position().unwrap(), (header.size + 8).into());
@@ -610,8 +711,8 @@ mod tests {
         assert_eq!(action.name, "scene".into());
         assert_eq!(action.kind, "scene".into());
         assert_eq!(action.reference, 1);
-        assert_eq!(action.parent, Some(2));
-        assert!(action.items.is_empty());
+        assert_eq!(action.parents().next(), Some(&2));
+        assert_eq!(action.items().count(), 0);
 
         let mut writer = Cursor::new(vec![]);
         writer.write_be(&header).unwrap();
@@ -638,9 +739,8 @@ mod tests {
         assert_eq!(action.name, "test".into());
         assert_eq!(action.kind, "ani".into());
         assert_eq!(action.reference, 3);
-        assert!(action.parent.is_none());
-        assert!(action.items.contains_key(&5));
-        assert_eq!(action.items[&5].len(), 1);
+        assert_eq!(action.parents().count(), 0);
+        assert_eq!(action.items().find(|item| *item == &5), Some(&5));
 
         let mut writer = Cursor::new(vec![]);
         writer.write_be(&header).unwrap();

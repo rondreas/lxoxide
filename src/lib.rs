@@ -364,7 +364,7 @@ impl LuxologyFile {
                     chunk_header.size,
                 )?)),
                 "ITEM" => chunks.push(Chunk::Item(Item::read_be_args(reader, chunk_header.size)?)),
-                "ENVL" => chunks.push(Chunk::Envelope(Envelope::read_be(reader)?)),
+                "ENVL" => chunks.push(Chunk::Envelope(Envelope::read_be_args(reader, chunk_header.size)?)),
                 "ACTN" => chunks.push(Chunk::Action(Action::read_be_args(
                     reader,
                     chunk_header.size,
