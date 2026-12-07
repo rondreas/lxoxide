@@ -622,6 +622,38 @@ mod tests {
     }
 
     #[test]
+    fn version_902_sp3() {
+        // Fixture created from a default empty scene made in Modo 902 SP3
+        #[rustfmt::skip]
+        let mut reader = Cursor::new([
+            0x56, 0x52, 0x53, 0x4e, 0x00, 0x00, 0x00, 0x20, 0x00, 0x00, 0x00, 0x04,
+            0x00, 0x00, 0x00, 0x00, 0x6e, 0x65, 0x78, 0x75, 0x73, 0x20, 0x39, 0x20,
+            0x62, 0x79, 0x20, 0x54, 0x68, 0x65, 0x20, 0x46, 0x6f, 0x75, 0x6e, 0x64,
+            0x72, 0x79, 0x00, 0x00
+        ]);
+
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "VRSN");
+        assert_eq!(header.size, 32u32);
+
+        let version = Version::read_be(&mut reader).unwrap();
+        assert_eq!(
+            version,
+            Version {
+                major: 4,
+                minor: 0,
+                application: "nexus 9 by The Foundry".into(),
+            }
+        );
+
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&version).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
+    }
+
+    #[test]
     fn application_version() {
         let mut reader = Cursor::new([
             0x41, 0x50, 0x50, 0x56, 0x00, 0x00, 0x00, 0x1c, 0x00, 0x00, 0x07, 0xd0, 0x00, 0x00,
@@ -645,6 +677,41 @@ mod tests {
         );
 
         assert_eq!(reader.stream_position().unwrap(), 36);
+
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&application_version).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
+    }
+
+    #[test]
+    fn application_version_902_sp3() {
+        // Fixture created from a default empty scene made in Modo 902 SP3
+        // I think it's around here APPV first was introduces as 701 does
+        // not have this chunk.
+        #[rustfmt::skip]
+        let mut reader = Cursor::new([
+            0x41, 0x50, 0x50, 0x56, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x09,
+            0x00, 0x00, 0x03, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0xa8, 0x3c,
+            0x6e, 0x65, 0x78, 0x75, 0x73, 0x20, 0x39, 0x00
+        ]);
+
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "APPV");
+        assert_eq!(header.size, 24u32);
+
+        let application_version = ApplicationVersion::read_be(&mut reader).unwrap();
+        assert_eq!(
+            application_version,
+            ApplicationVersion {
+                base: 9u32,
+                major: 900u32,
+                minor: 0,
+                build: 108604,
+                application: "nexus 9".into(),
+            }
+        );
 
         let mut writer = Cursor::new(vec![]);
         writer.write_be(&header).unwrap();
