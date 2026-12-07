@@ -552,8 +552,8 @@ impl BinRead for DiscontinuousVertexMap {
 #[derive(BinWrite, Debug)]
 pub struct Polygon {
     pub vertex_count: u16,
-    pub vertex_index: Vec<VX>,
     pub flags: Option<u32>,
+    pub vertex_index: Vec<VX>,
 }
 
 bitflags! {
@@ -605,8 +605,8 @@ fn read_polygon_from_bytes(buf: &[u8], kind: ID4) -> Result<(Polygon, usize), bi
     Ok((
         Polygon {
             vertex_count,
-            vertex_index,
             flags,
+            vertex_index,
         },
         offset,
     ))
@@ -723,7 +723,7 @@ impl BinWrite for PolygonTagMapping {
 mod tests {
     use super::*;
     use crate::ChunkHeader;
-    use binrw::BinReaderExt;
+    use binrw::{BinReaderExt, BinWriterExt};
     use std::io::Cursor;
 
     #[test]
@@ -1214,12 +1214,17 @@ mod tests {
     fn pols_curve_start() {
         // This is a POLS chunks, which represents a curve in Modo with four points.
         // Where we've set Start = True
+        #[rustfmt::skip]
         let mut reader = Cursor::new([
-            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x12, 0x48, 0x43, 0x52, 0x56, 0x00, 0x04,
-            0x00, 0x00, 0x1a, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03,
+            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x12, 0x48, 0x43, 0x52, 0x56,
+            0x00, 0x04, 0x00, 0x00, 0x1a, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02,
+            0x00, 0x03,
         ]);
 
-        let header = ChunkHeader::read_be(&mut reader).expect("Chunk header id POLS with size 18");
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "POLS");
+        assert_eq!(header.size, 18u32);
+
         let pols = PolygonList::read_be_args(&mut reader, header.size).unwrap();
 
         assert_eq!(pols.kind, "HCRV");
@@ -1229,24 +1234,28 @@ mod tests {
             CurveHandle::Start.bits()
         );
 
-        // Check that we have read all bytes
-        assert_eq!(
-            reader.stream_position().unwrap(),
-            (header.size + 8).into(),
-            "Failed to read the whole chunk"
-        );
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&pols).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
     }
 
     #[test]
     fn pols_curve_end() {
         // This is a POLS chunks, which represents a curve in Modo with four points.
         // Where we've set End = True
+        #[rustfmt::skip]
         let mut reader = Cursor::new([
-            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x12, 0x48, 0x43, 0x52, 0x56, 0x00, 0x04,
-            0x00, 0x00, 0x1a, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03,
+            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x12, 0x48, 0x43, 0x52, 0x56,
+            0x00, 0x04, 0x00, 0x00, 0x1a, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02,
+            0x00, 0x03,
         ]);
 
-        let header = ChunkHeader::read_be(&mut reader).expect("Chunk header id POLS with size 18");
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "POLS");
+        assert_eq!(header.size, 18u32);
+
         let pols = PolygonList::read_be_args(&mut reader, header.size).unwrap();
 
         assert_eq!(pols.kind, "HCRV");
@@ -1256,25 +1265,28 @@ mod tests {
             CurveHandle::End.bits()
         );
 
-        // Check that we have read all bytes
-        assert_eq!(
-            reader.stream_position().unwrap(),
-            (header.size + 8).into(),
-            "Failed to read the whole chunk"
-        );
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&pols).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
     }
 
     #[test]
     fn pols_curve_closed() {
         // This is a POLS chunks, which represents a curve in Modo with four points.
         // Where we've set Closed = True
+        #[rustfmt::skip]
         let mut reader = Cursor::new([
-            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x18, 0x48, 0x43, 0x52, 0x56, 0x00, 0x07,
-            0x00, 0x00, 0x1a, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x02, 0x00, 0x03,
-            0x00, 0x00, 0x00, 0x01,
+            0x50, 0x4f, 0x4c, 0x53, 0x00, 0x00, 0x00, 0x18, 0x48, 0x43, 0x52, 0x56,
+            0x00, 0x07, 0x00, 0x00, 0x1a, 0x03, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
+            0x00, 0x02, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01,
         ]);
 
-        let header = ChunkHeader::read_be(&mut reader).expect("Chunk header id POLS with size 18");
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "POLS");
+        assert_eq!(header.size, 24u32);
+
         let pols = PolygonList::read_be_args(&mut reader, header.size).unwrap();
 
         assert_eq!(pols.kind, "HCRV");
@@ -1284,12 +1296,11 @@ mod tests {
             CurveHandle::Closed.bits()
         );
 
-        // Check that we have read all bytes
-        assert_eq!(
-            reader.stream_position().unwrap(),
-            (header.size + 8).into(),
-            "Failed to read the whole chunk"
-        );
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&pols).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
     }
 
     #[test]
