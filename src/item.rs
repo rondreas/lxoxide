@@ -117,6 +117,11 @@ pub struct Gradient {
     #[bw(align_after = 2)]
     pub name: NullString,
     pub envelope_index: VX,
+
+    // I am pretty sure this flag is legacy, and also available on envelope
+    // gradients where it was explicitly flagged as unused. Envelope will
+    // have more information about the slopes of keys etc.
+    #[bw(map = |x: &EnvelopeInterpolationFlag| x.bits())]
     pub flags: EnvelopeInterpolationFlag,
 
     #[bw(align_after = 2)]
@@ -137,7 +142,7 @@ impl BinRead for Gradient {
         let start = reader.stream_position()?;
         let name = read_aligned_nullstring(reader)?;
         let envelope_index = VX::read_be(reader)?;
-        let flags = EnvelopeInterpolationFlag::read_be(reader)?;
+        let flags = EnvelopeInterpolationFlag::from_bits_retain(u32::read_be(reader)?);
 
         let mut kind0 = None;
         if reader.stream_position()? - start < size as u64 {
@@ -159,13 +164,20 @@ impl BinRead for Gradient {
     }
 }
 
-#[derive(BinRead, BinWrite, Debug, Clone, PartialEq)]
-#[br(repr=u32)]
-#[bw(repr=u32)]
-pub enum EnvelopeInterpolationFlag {
-    Curve,
-    Linear,
-    Stepped,
+bitflags! {
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub struct EnvelopeInterpolationFlag: u32 {
+        const CURVE_IN    = 0b0000_0010;
+        const LINEAR_IN   = 0b0000_0100;
+        const STEPPED_IN  = 0b0000_1000;
+        const CURVE_OUT   = 0b0010_0000;
+        const LINEAR_OUT  = 0b0100_0000;
+        const STEPPED_OUT = 0b1000_0000;
+    }
+}
+
+impl Default for EnvelopeInterpolationFlag {
+    fn default() -> Self { EnvelopeInterpolationFlag::LINEAR_IN | EnvelopeInterpolationFlag::LINEAR_OUT }
 }
 
 #[derive(BinRead, BinWrite, Debug, Clone, PartialEq)]
@@ -1028,12 +1040,41 @@ mod tests {
 
         assert_eq!(grad.name, "radGrad".into());
         assert_eq!(grad.envelope_index, VX::U2(0));
-        assert_eq!(grad.flags, EnvelopeInterpolationFlag::Curve);
+        assert!(grad.flags.is_empty());
 
         assert_eq!(grad.kind0, None);
         assert_eq!(grad.kind1, None);
 
         assert_eq!(reader.stream_position().unwrap(), (header.size + 6).into());
+
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&grad).unwrap();
+
+        assert_eq!(writer.into_inner(), reader.into_inner());
+    }
+
+    #[test]
+    fn radial_falloff_default_gradient_channel() {
+        // This is a gradient channel from a newly created radial falloff item
+        // showing that the envelope flags are both for in and out
+        let mut reader = Cursor::new([
+            0x47, 0x52, 0x41, 0x44, 0x00, 0x10, 0x67, 0x72, 0x61, 0x64, 0x69, 0x65,
+            0x6e, 0x74, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x44
+        ]);
+
+        let header = SubChunkHeader::read_be(&mut reader).unwrap();
+        let grad = Gradient::read_be(&mut reader).unwrap();
+
+        assert_eq!(grad.name, "gradient".into());
+        assert_eq!(grad.envelope_index, VX::U2(3));
+
+        // Opening the gradient in graph editor and you can see by default the
+        // slope is linear from 0.0 -> 1.0, and that this is a percent type chan
+        assert_eq!(
+            grad.flags, 
+            EnvelopeInterpolationFlag::LINEAR_IN | EnvelopeInterpolationFlag::LINEAR_OUT
+        );
 
         let mut writer = Cursor::new(vec![]);
         writer.write_be(&header).unwrap();
@@ -1055,7 +1096,7 @@ mod tests {
 
         assert_eq!(grad.name, "radGrad".into());
         assert_eq!(grad.envelope_index, VX::U2(0));
-        assert_eq!(grad.flags, EnvelopeInterpolationFlag::Curve);
+        assert!(grad.flags.is_empty());
 
         assert_eq!(grad.kind0, Some(NullString("float".into())));
         assert_eq!(grad.kind1, Some(NullString("float".into())));
