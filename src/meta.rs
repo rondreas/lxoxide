@@ -622,6 +622,50 @@ mod tests {
     }
 
     #[test]
+    fn version_701() {
+        // Chunk copied from example scenes in: 
+        // https://learn.foundry.com/course/3128/view/modo-essentials
+        //
+        // The following files contained this VRSN chunk;
+        // - ./Bonus/Scenes/ME_GearBelt_Vaughan.lxo
+        // - ./Bonus/Scenes/ME_IrisDoor_Vaughan.lxo
+        // - ./Bonus/Scenes/ME_ToyRig_Vaughan.lxo
+        // 
+        // Note: files with this version do not contain an APPV chunk
+        #[rustfmt::skip]
+        let mut reader = Cursor::new([
+            0x56, 0x52, 0x53, 0x4e, 0x00, 0x00, 0x00, 0x1e, 0x00, 0x00, 0x00, 0x04,
+            0x00, 0x00, 0x00, 0x00, 0x6d, 0x6f, 0x64, 0x6f, 0x20, 0x37, 0x30, 0x31,
+            0x20, 0x62, 0x79, 0x20, 0x4c, 0x75, 0x78, 0x6f, 0x6c, 0x6f, 0x67, 0x79,
+            0x00, 0x00
+        ]);
+
+        let header = ChunkHeader::read_be(&mut reader).unwrap();
+        assert_eq!(header.kind, "VRSN");
+        assert_eq!(header.size, 30u32);
+
+        let version = Version::read_be(&mut reader).unwrap();
+        assert_eq!(
+            version,
+            Version {
+                major: 4,
+                minor: 0,
+                application: "modo 701 by Luxology".into(),
+            }
+        );
+
+        // Check we consumed all bytes in chunk
+        assert_eq!(reader.position(), 8 + header.size as u64);
+
+        let mut writer = Cursor::new(vec![]);
+        writer.write_be(&header).unwrap();
+        writer.write_be(&version).unwrap();
+
+        // Check bytes roundtrip
+        assert_eq!(writer.into_inner(), reader.into_inner());
+    }
+
+    #[test]
     fn version_902_sp3() {
         // Fixture created from a default empty scene made in Modo 902 SP3
         #[rustfmt::skip]
