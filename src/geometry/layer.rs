@@ -251,9 +251,12 @@ pub struct Layer {
     /// Sets an independent render level for subdividing the geometry only when render commands are invoked.
     pub subdivision_render_level: u16,
 
-    #[br(map = |x: u16| x != 0)]
-    #[bw(map = |x: &bool| u16::from(*x))]
-    /// Stores normal vectors in memory to increase brush stroke performance when sculpting a multi-resolution mesh.
+    /// Stores normal vectors in memory to increase brush stroke performance when
+    /// sculpting a multi-resolution mesh. Introduced Modo 901, which if my Google
+    /// search doesn't fail me should be build number 85499, and potentially first
+    /// time APPV was introduced.
+    #[br(map = |x: u16| x != 0, if(build.unwrap_or(85499u32) >= 85499u32, true))]
+    #[bw(map = |x: &bool| u16::from(*x), if(build.unwrap_or(85499u32) >= 85499u32))]
     pub cache_normal_vectors: bool,
 
     #[br(if(build.unwrap_or(484290u32) >= 484290u32, Smoothing::default()))]

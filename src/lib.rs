@@ -420,7 +420,9 @@ impl LuxologyFile {
         let mut buf = Vec::new();
         let mut bw = Cursor::new(&mut buf);
 
-        let build = self.application_version().map(|appv| appv.build);
+        // If we don't have any appv chunk, default to Some(0u32)
+        let build = self.application_version()
+            .map_or(Some(0u32), |appv| Some(appv.build));
 
         for chunk in &self.chunks {
             match chunk {
