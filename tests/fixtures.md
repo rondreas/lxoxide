@@ -10,7 +10,7 @@ This should be achieved by just opening a Modo session, preferably in Safe Mode 
 scene.saveAs "path/to/fixtures/default.lxo" $LXOB false
 ```
 
-## cube.lxm
+## cube.lxl
 
 Simple preset mesh item, from a Modo session we can save.
 
@@ -71,7 +71,7 @@ Same steps in version 12 and now the field is serialised.
 
 ```lxm
 mesh.smoothMode mode:disabledDeformers
-scene.saveAs "path/to/fixtures/default_12_0v0.lxo" $LXOB false
+scene.saveAs "path/to/fixtures/default_12_0v1.lxo" $LXOB false
 ```
 
 In this version we will get the value we set smooth mode to.
