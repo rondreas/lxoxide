@@ -503,8 +503,8 @@ impl LuxologyFile {
                 Chunk::TriSurfVertexVectors(vvec) => {
                     write_chunk(&mut bw, ID4::from_str("VVEC").unwrap(), &vvec)?
                 }
-                Chunk::TriSurfTags(ttag) => {
-                    write_chunk(&mut bw, ID4::from_str("TTAG").unwrap(), &ttag)?
+                Chunk::TriSurfTags(ttgs) => {
+                    write_chunk(&mut bw, ID4::from_str("TTGS").unwrap(), &ttgs)?
                 }
                 Chunk::Item(item) => write_chunk(&mut bw, ID4::from_str("ITEM").unwrap(), item)?,
                 Chunk::Envelope(envelope) => {
