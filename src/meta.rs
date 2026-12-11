@@ -559,17 +559,36 @@ pub struct Parent {
     pub num: u32, // todo: better name for field, is it a ref? index into another list of chunks?
 }
 
+#[derive(Debug)]
+pub enum AudioSubchunk {
+    Item(u32),
+    Settings(AudioSettings),
+    Unknown((SubChunkHeader, Vec<u8>)),
+}
+
 /// Audio (`AANI`)
 ///
 /// Configuration for audio playback within the scene.
 ///
 /// Modo does not embed audio files in the scene but links to them.
-#[derive(Debug, PartialEq)]
+#[derive(Debug)]
 pub struct Audio {
-    /// Index of the audio item in the scene's item list used for Timeline playback.
-    pub item: Option<u32>,
-    /// Playback settings for the selected audio file.
-    pub settings: Option<AudioSettings>,
+    subchunks: Vec<AudioSubchunk>,
+}
+
+impl Audio {
+    pub fn item(&self) -> Option<u32> {
+        self.subchunks.iter().find_map(|chunk| match chunk {
+            AudioSubchunk::Item(item) => Some(*item),
+            _ => None
+        })
+    }
+    pub fn settings(&self) -> impl Iterator<Item = &AudioSettings> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            AudioSubchunk::Settings(settings) => Some(settings),
+            _ => None
+        })
+    }
 }
 
 impl BinRead for Audio {
@@ -580,27 +599,23 @@ impl BinRead for Audio {
         _endian: binrw::Endian,
         size: Self::Args<'_>,
     ) -> BinResult<Self> {
-        let mut item = None;
-        let mut settings = None;
-
         let start = reader.stream_position()?;
+        let mut subchunks = vec![];
 
         while reader.stream_position()? - start < size as u64 {
             let header = SubChunkHeader::read_be(reader)?;
             match header.kind.as_str() {
-                "AAIT" => item = Some(u32::read_be(reader)?),
-                "AASE" => settings = Some(AudioSettings::read_be(reader)?),
+                "AAIT" => subchunks.push(AudioSubchunk::Item(u32::read_be(reader)?)),
+                "AASE" => subchunks.push(AudioSubchunk::Settings(AudioSettings::read_be(reader)?)),
                 _ => {
-                    // get the position for start of this subchunk,
-                    let pos = reader.stream_position()? - 6;
-                    eprintln!("Unhandled subchunk {} in AANI at {}", header.kind, pos);
-                    // seek past it to skip.
-                    reader.seek_relative(header.size as i64)?;
+                    let mut data: Vec<u8> = vec![0u8;header.size as usize];
+                    reader.read_exact(&mut data)?;
+                    subchunks.push(AudioSubchunk::Unknown((header, data)));
                 }
             }
         }
 
-        Ok(Audio { item, settings })
+        Ok(Audio { subchunks })
     }
 }
 
@@ -613,14 +628,19 @@ impl BinWrite for Audio {
         _endian: Endian,
         (): Self::Args<'_>,
     ) -> BinResult<()> {
-        if let Some(item) = &self.item {
-            write_subchunk(writer, ID4::from_str("AAIT").unwrap(), item)?;
+        for subchunk in &self.subchunks {
+            match subchunk {
+                AudioSubchunk::Item(item) => {
+                    write_subchunk(writer, ID4::from_str("AAIT").unwrap(), item)?;
+                }
+                AudioSubchunk::Settings(settings) => {
+                    write_subchunk(writer, ID4::from_str("AASE").unwrap(), settings)?;
+                }
+                AudioSubchunk::Unknown((header, data)) => {
+                    write_subchunk(writer, header.kind, data)?;
+                }
+            }
         }
-
-        if let Some(settings) = &self.settings {
-            write_subchunk(writer, ID4::from_str("AASE").unwrap(), settings)?;
-        }
-
         Ok(())
     }
 }
