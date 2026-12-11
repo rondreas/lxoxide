@@ -137,9 +137,31 @@ pub struct Flat {
 }
 
 #[derive(Debug)]
+pub enum IncludeAsSubsceneSubchunk {
+    Reference(SubsceneReference),
+    Clip(Flat),
+    Unknown((SubChunkHeader, Vec<u8>))
+}
+
+#[derive(Debug)]
 pub struct IncludeAsSubscene {
-    pub references: Vec<SubsceneReference>,
-    pub clips: Vec<Flat>,
+    subchunks: Vec<IncludeAsSubsceneSubchunk>,
+}
+
+impl IncludeAsSubscene {
+    pub fn references(&self) -> impl Iterator<Item = &SubsceneReference> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            IncludeAsSubsceneSubchunk::Reference(reference) => Some(reference),
+            _ => None,
+        })
+    }
+
+    pub fn clips(&self) -> impl Iterator<Item = &Flat> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            IncludeAsSubsceneSubchunk::Clip(clip) => Some(clip),
+            _ => None,
+        })
+    }
 }
 
 impl BinRead for IncludeAsSubscene {
@@ -151,28 +173,22 @@ impl BinRead for IncludeAsSubscene {
         size: Self::Args<'_>,
     ) -> BinResult<Self> {
         let start = reader.stream_position()?;
-        let mut references = vec![];
-        let mut clips = vec![];
+        let mut subchunks = vec![];
 
         while reader.stream_position()? - start < size as u64 {
             let header = SubChunkHeader::read_be(reader)?;
             match header.kind.as_str() {
-                "XREF" => references.push(SubsceneReference::read_be(reader)?),
-                "FLAT" => clips.push(Flat::read_be(reader)?),
+                "XREF" => subchunks.push(IncludeAsSubsceneSubchunk::Reference(SubsceneReference::read_be(reader)?)),
+                "FLAT" => subchunks.push(IncludeAsSubsceneSubchunk::Clip(Flat::read_be(reader)?)),
                 _ => {
-                    let pos = reader.stream_position()?;
-                    reader.seek_relative(header.size as i64)?;
-                    eprintln!(
-                        "Unknown IASS subchunk {} at {} size {}",
-                        header.kind.as_str(),
-                        pos - 6,
-                        header.size
-                    );
+                    let mut data: Vec<u8> = vec![0u8; header.size as usize];
+                    reader.read_exact(&mut data)?;
+                    subchunks.push(IncludeAsSubsceneSubchunk::Unknown((header, data)));
                 }
             }
         }
 
-        Ok(IncludeAsSubscene { references, clips })
+        Ok(IncludeAsSubscene { subchunks })
     }
 }
 
@@ -185,12 +201,18 @@ impl BinWrite for IncludeAsSubscene {
         _endian: Endian,
         (): Self::Args<'_>,
     ) -> BinResult<()> {
-        for reference in &self.references {
-            write_subchunk(writer, ID4::from_str("XREF").unwrap(), &reference)?;
-        }
-
-        for clip in &self.clips {
-            write_subchunk(writer, ID4::from_str("FLAT").unwrap(), &clip)?;
+        for subchunk in &self.subchunks {
+            match subchunk {
+                IncludeAsSubsceneSubchunk::Reference(reference) => {
+                    write_subchunk(writer, ID4::from_str("XREF").unwrap(), &reference)?
+                }
+                IncludeAsSubsceneSubchunk::Clip(clip) => {
+                    write_subchunk(writer, ID4::from_str("FLAT").unwrap(), &clip)?
+                }
+                IncludeAsSubsceneSubchunk::Unknown((header, data)) => {
+                    write_subchunk(writer, header.kind, data)?
+                }
+            }
         }
         Ok(())
     }
@@ -823,7 +845,7 @@ mod tests {
         let header = ChunkHeader::read_be(&mut reader).unwrap();
         let include_as_subscene =
             IncludeAsSubscene::read_be_args(&mut reader, header.size).unwrap();
-        assert!(include_as_subscene.references.is_empty());
+        assert_eq!(include_as_subscene.references().next(), None);
     }
 
     #[test]
@@ -837,10 +859,10 @@ mod tests {
         let header = ChunkHeader::read_be(&mut reader).unwrap();
         let include_as_subscene =
             IncludeAsSubscene::read_be_args(&mut reader, header.size).unwrap();
-        assert_eq!(include_as_subscene.references.len(), 1);
+        assert_eq!(include_as_subscene.references().count(), 1);
         assert_eq!(
-            include_as_subscene.references[0],
-            SubsceneReference {
+            include_as_subscene.references().next().unwrap(),
+            &SubsceneReference {
                 name: "my_scene".into(),
                 path: "D:\\project\\scenes\\my_scene.lxo".into()
             }
@@ -919,10 +941,10 @@ mod tests {
         let header = ChunkHeader::read_be(&mut reader).unwrap();
         let iass = IncludeAsSubscene::read_be_args(&mut reader, header.size).unwrap();
 
-        assert_eq!(iass.clips.len(), 1);
+        assert_eq!(iass.clips().count(), 1);
         assert_eq!(
-            iass.clips[0],
-            Flat {
+            iass.clips().next().unwrap(),
+            &Flat {
                 name: "Untitled:videoStill001".into(),
                 source: "filename".into(),
                 kind: "videoStill".into(),
