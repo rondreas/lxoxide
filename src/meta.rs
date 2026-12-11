@@ -238,14 +238,26 @@ pub struct SceneTag {
     path: NullString,
 }
 
-#[derive(BinWrite, Debug)]
-#[bw(big)]
+#[derive(Debug)]
+pub enum SubsceneSubchunk {
+    ItemReference(ItemReference),
+    Unknown((SubChunkHeader, Vec<u8>)),
+}
+
+#[derive(Debug)]
 pub struct Subscene {
-    #[bw(align_after = 2)]
     pub path: NullString,
-    #[bw(align_after = 2)]
     pub name: NullString,
-    pub item_references: Vec<ItemReference>,
+    subchunks: Vec<SubsceneSubchunk>,
+}
+
+impl Subscene {
+    pub fn item_references(&self) -> impl Iterator<Item = &ItemReference> {
+        self.subchunks.iter().filter_map(|chunk| match chunk {
+            SubsceneSubchunk::ItemReference(reference) => Some(reference),
+            _ => None,
+        })
+    }
 }
 
 impl BinRead for Subscene {
@@ -259,21 +271,47 @@ impl BinRead for Subscene {
         let start = reader.stream_position()?;
         let path = read_aligned_nullstring(reader)?;
         let name = read_aligned_nullstring(reader)?;
-        let mut item_references = vec![];
+        let mut subchunks = vec![];
         while reader.stream_position()? - start < size as u64 {
             let header = SubChunkHeader::read_be(reader)?;
             if header.kind == "IREF" {
-                item_references.push(ItemReference::read_be(reader)?);
+                subchunks.push(SubsceneSubchunk::ItemReference(ItemReference::read_be(reader)?));
             } else {
-                eprintln!("Unknown subchunk of SUBS {}", header.kind);
-                reader.seek_relative(header.size as i64)?;
+                let mut data: Vec<u8> = vec![0u8; header.size as usize];
+                reader.read_exact(&mut data)?;
+                subchunks.push(SubsceneSubchunk::Unknown((header, data)));
             }
         }
         Ok(Subscene {
             path,
             name,
-            item_references,
+            subchunks,
         })
+    }
+}
+
+impl BinWrite for Subscene {
+    type Args<'a> = ();
+
+    fn write_options<W: Write + Seek>(
+        &self,
+        writer: &mut W,
+        _endian: Endian,
+        (): Self::Args<'_>,
+    ) -> BinResult<()> {
+        write_aligned_nullstring(writer, &self.path)?;
+        write_aligned_nullstring(writer, &self.name)?;
+        for subchunk in &self.subchunks {
+            match subchunk {
+                SubsceneSubchunk::ItemReference(reference) => {
+                    write_subchunk(writer, ID4::from_str("IREF").unwrap(), reference)?
+                }
+                SubsceneSubchunk::Unknown((header, data)) => {
+                    write_subchunk(writer, header.kind, data)?
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -998,7 +1036,7 @@ mod tests {
 
         assert_eq!(subscene.path, "Downloads/aaa.lxo".into());
         assert_eq!(subscene.name, "mesh".into());
-        assert_eq!(subscene.item_references.len(), 8);
+        assert_eq!(subscene.item_references().count(), 8);
     }
 
     #[test]
